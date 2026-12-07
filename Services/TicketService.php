@@ -5,6 +5,7 @@ namespace Webkul\UVDesk\CoreFrameworkBundle\Services;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Filesystem\Filesystem;
+use Webkul\UVDesk\CoreFrameworkBundle\FileSystem\UploadManagers\Localhost;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -513,20 +514,21 @@ class TicketService
         }
 
         // Microsoft 365 Attachments.
-        $basePublicPath = realpath(__DIR__ . '/../../../../public') . '/';
-        $prefixOutlook = $basePublicPath . 'assets/threads/' . $thread->getId() . '/';
+        $relativeDirectory = '/' . Localhost::UPLOAD_DIRECTORY . '/threads/' . $thread->getId() . '/';
+        $prefixOutlook = $this->container->get('kernel')->getProjectDir() . '/' . Localhost::PRIVATE_DIRECTORY . $relativeDirectory;
 
         foreach ($attachmentContents as $attachmentContent) {
             $decodedData = base64_decode(preg_replace('#^data:image/\w+;base64,#i', '', $attachmentContent['content']));
 
-            $attachmentContent['name'] = \Webkul\UVDesk\CoreFrameworkBundle\FileSystem\UploadManagers\Localhost::safeFileName($attachmentContent['name'] ?? '');
-            $filePath = $prefixOutlook . $attachmentContent['name'];
+            $attachmentContent['name'] = Localhost::safeFileName($attachmentContent['name'] ?? '');
+            $storageFileName = Localhost::storageFileName($attachmentContent['name']);
+            $filePath = $prefixOutlook . $storageFileName;
 
-            if (!is_dir($prefixOutlook) && !is_dir($prefixOutlook)) {
+            if (!is_dir($prefixOutlook)) {
                 mkdir($prefixOutlook, 0755, true);
             }
 
-            $relativePath = str_replace($basePublicPath, '', $filePath);
+            $relativePath = $relativeDirectory . $storageFileName;
 
             try {
                 $result = file_put_contents($filePath, $decodedData);
@@ -996,7 +998,7 @@ class TicketService
                     if (count($threads) > 0) {
                         foreach ($threads as $thread) {
                             if (!empty($thread)) {
-                                $fileService->remove($this->container->getParameter('kernel.project_dir') . '/public/assets/threads/' . $thread->getId());
+                                $fileService->remove($this->container->get('uvdesk.core.file_system.service')->getThreadAttachmentDirectories($thread->getId()));
                             }
                         }
                     }

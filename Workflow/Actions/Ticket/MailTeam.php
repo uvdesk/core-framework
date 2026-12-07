@@ -81,7 +81,7 @@ class MailTeam extends WorkflowAction
 
         if (!empty($createdThread) && (strpos($emailTemplate->getMessage(), '{%ticket.attachments%}') !== false || strpos($emailTemplate->getMessage(), '{% ticket.attachments %}') !== false)) {
             $attachments = array_map(function ($attachment) use ($container) {
-                return str_replace('//', '/', $container->get('kernel')->getProjectDir() . "/public" . $attachment->getPath());
+                return $container->get('uvdesk.core.file_system.service')->getAttachmentAbsolutePath($attachment);
             }, $entityManager->getRepository(Attachment::class)->findByThread($createdThread));
         }
 

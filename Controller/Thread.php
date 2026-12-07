@@ -17,6 +17,7 @@ use Webkul\UVDesk\CoreFrameworkBundle\Services\TicketService;
 use Webkul\UVDesk\CoreFrameworkBundle\Services\EmailService;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Webkul\UVDesk\CoreFrameworkBundle\Services\FileUploadService;
+use Webkul\UVDesk\CoreFrameworkBundle\FileSystem\FileSystem;
 
 class Thread extends AbstractController
 {
@@ -39,7 +40,7 @@ class Thread extends AbstractController
         $this->fileUploadService = $fileUploadService;
     }
 
-    public function saveThread($ticketId, Request $request)
+    public function saveThread($ticketId, Request $request, FileSystem $fileSystem)
     {
         $thread = null;
         $params = $request->request->all();
@@ -164,10 +165,7 @@ class Thread extends AbstractController
                 // Prepare attachments
                 $attachments = $entityManager->getRepository(Attachment::class)->findByThread($thread);
 
-                $projectDir = $this->kernel->getProjectDir();
-                $attachments = array_map(function ($attachment) use ($projectDir) {
-                    return str_replace('//', '/', $projectDir . "/public" . $attachment->getPath());
-                }, $attachments);
+                $attachments = array_map([$fileSystem, 'getAttachmentAbsolutePath'], $attachments);
 
                 $message = '<html><body style="background-image: none"><p>' . html_entity_decode($thread->getMessage()) . '</p></body></html>';
                 // Forward thread to users
@@ -245,7 +243,7 @@ class Thread extends AbstractController
         return new Response(json_encode($json), 200, ['Content-Type' => 'application/json']);
     }
 
-    public function threadXHR(Request $request)
+    public function threadXHR(Request $request, FileSystem $fileSystem)
     {
         $json = array();
         $content = json_decode($request->getContent(), true);
@@ -262,10 +260,10 @@ class Thread extends AbstractController
 
         if ($request->getMethod() == "DELETE") {
             $thread = $em->getRepository(TicketThread::class)->findOneBy(array('id' => $threadId, 'ticket' => $content['ticketId']));
-            $projectDir = $this->kernel->getProjectDir();
-
             if ($thread) {
-                $this->fileUploadService->fileRemoveFromFolder($projectDir . "/public/assets/threads/" . $threadId);
+                foreach ($fileSystem->getThreadAttachmentDirectories($threadId) as $directory) {
+                    $this->fileUploadService->fileRemoveFromFolder($directory);
+                }
 
                 // Trigger thread deleted event
                 // $event = new CoreWorkflowEvents\Ticket\ThreadDeleted();

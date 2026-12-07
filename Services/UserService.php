@@ -658,7 +658,7 @@ class UserService
                 if (count($threads) > 0) {
                     foreach ($threads as $thread) {
                         if (!empty($thread)) {
-                            $fileService->remove($this->container->getParameter('kernel.project_dir') . '/public/assets/threads/' . $thread->getId());
+                            $fileService->remove($this->container->get('uvdesk.core.file_system.service')->getThreadAttachmentDirectories($thread->getId()));
                         }
                     }
                 }

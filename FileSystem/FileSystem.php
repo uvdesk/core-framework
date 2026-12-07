@@ -4,6 +4,9 @@ namespace Webkul\UVDesk\CoreFrameworkBundle\FileSystem;
 
 use Webkul\UVDesk\CoreFrameworkBundle\Entity\Attachment;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Webkul\UVDesk\CoreFrameworkBundle\FileSystem\UploadManagers\Localhost as DefaultFileUploadManager;
@@ -29,6 +32,52 @@ class FileSystem
     public function getUploadManager()
     {
         return $this->container->get($this->fileUploadManagerServiceId);
+    }
+
+    public function getAttachmentAbsolutePath(Attachment $attachment)
+    {
+        $relativePath = '/' . ltrim((string) $attachment->getPath(), '/');
+        $privatePath = $this->projectRootDirectory . '/' . DefaultFileUploadManager::PRIVATE_DIRECTORY . $relativePath;
+
+        return is_file($privatePath) ? $privatePath : $this->documentRootDirectory . $relativePath;
+    }
+
+    public function getThreadAttachmentDirectories($threadId)
+    {
+        $relativePath = '/' . DefaultFileUploadManager::UPLOAD_DIRECTORY . '/threads/' . (int) $threadId;
+
+        return [
+            $this->documentRootDirectory . $relativePath,
+            $this->projectRootDirectory . '/' . DefaultFileUploadManager::PRIVATE_DIRECTORY . $relativePath,
+        ];
+    }
+
+    public function createAttachmentResponse(Attachment $attachment, bool $preview = false)
+    {
+        $path = $this->getAttachmentAbsolutePath($attachment);
+
+        if (!is_file($path)) {
+            throw new NotFoundHttpException('Attachment not found.');
+        }
+
+        $image = $preview ? @getimagesize($path) : false;
+        $isImage = $image && in_array($image[2], [IMAGETYPE_GIF, IMAGETYPE_JPEG, IMAGETYPE_PNG], true);
+
+        $fileName = DefaultFileUploadManager::safeFileName($attachment->getName());
+        $fallbackFileName = preg_replace('/[^\x20-\x7E]|[%\/\\\\]/', '_', $fileName);
+
+        $response = new BinaryFileResponse($path);
+        $response->headers->set('Content-Type', $isImage ? $image['mime'] : ($attachment->getContentType() ?: 'application/octet-stream'));
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        $response->headers->set('Content-Security-Policy', "default-src 'none'; sandbox");
+        $response->setContentDisposition($isImage ? ResponseHeaderBag::DISPOSITION_INLINE : ResponseHeaderBag::DISPOSITION_ATTACHMENT, $fileName, $fallbackFileName);
+
+        return $response;
+    }
+
+    private function isPrivateAttachment(Attachment $attachment)
+    {
+        return 0 !== strpos($this->getAttachmentAbsolutePath($attachment), $this->documentRootDirectory . '/');
     }
 
     private function getAssetIconURL(Attachment $attachment = null)
@@ -118,14 +167,14 @@ class FileSystem
     public function getFileTypeAssociations(Attachment $attachment, $firewall = 'member')
     {
         $router = $this->container->get('router');
-        $request = $this->requestStack->getCurrentRequest();
+        $uvdeskService = $this->container->get('uvdesk.service');
         
         $assetDetails = [
             'id'            => $attachment->getId(),
             'name'          => $attachment->getName(),
-            'path'          => $this->container->get('uvdesk.service')->generateCompleteLocalResourcePathUri($attachment->getPath()), 
+            'path'          => $uvdeskService->generateCompleteLocalResourcePathUri($attachment->getPath()), 
             'relativePath'  => $attachment->getPath(),
-            'iconURL'       => $this->container->get('uvdesk.service')->generateCompleteLocalResourcePathUri($this->getAssetIconURL($attachment)), 
+            'iconURL'       => $uvdeskService->generateCompleteLocalResourcePathUri($this->getAssetIconURL($attachment)), 
             'downloadURL'   => null,
         ];
 
@@ -141,7 +190,15 @@ class FileSystem
         }
 
         if (!empty($assetDetails['downloadURL'])) {
-            $assetDetails['downloadURL'] = $this->container->get('uvdesk.service')->generateCompleteLocalResourcePathUri($assetDetails['downloadURL']);
+            $assetDetails['downloadURL'] = $uvdeskService->generateCompleteLocalResourcePathUri($assetDetails['downloadURL']);
+        }
+
+        if ($this->isPrivateAttachment($attachment)) {
+            $assetDetails['path'] = $assetDetails['downloadURL'];
+
+            if ($this->getAssetIconURL($attachment) === $attachment->getPath()) {
+                $assetDetails['iconURL'] = $assetDetails['downloadURL'] . '?preview=1';
+            }
         }
 
         return $assetDetails;
