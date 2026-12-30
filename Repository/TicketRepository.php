@@ -75,6 +75,7 @@ class TicketRepository extends \Doctrine\ORM\EntityRepository
             }
         }
         $qb->andWhere('t.isTrashed != 1');
+        $this->restrictToPermittedTickets($qb, $currentUser);
 
         if (!isset($data['sort'])) {
             $qb->orderBy('t.id',Criteria::DESC);
@@ -171,6 +172,11 @@ class TicketRepository extends \Doctrine\ORM\EntityRepository
         $qb->setParameter('collaboratorId', $currentUser->getId());
         $qb->andWhere('t.isTrashed != 1');
 
+        // When an agent is acting as a customer, list only the tickets that the agent can access
+        if (! empty($actAsUser)) {
+            $this->restrictToPermittedTickets($qb, $container->get('user.service')->getCurrentUser());
+        }
+
         if(!isset($data['sort'])) {
             $qb->orderBy('t.id',Criteria::DESC);
         }
@@ -254,6 +260,30 @@ class TicketRepository extends \Doctrine\ORM\EntityRepository
         }
 
         return $qb;
+    }
+
+    // Limit a query on tickets (alias: t) to the ones permitted by addPermissionFilter()
+    private function restrictToPermittedTickets(QueryBuilder $qb, User $user)
+    {
+        $userRepository = $this->getEntityManager()->getRepository(User::class);
+        $permittedTickets = $this->getEntityManager()->createQueryBuilder()
+            ->select('ticket.id')
+            ->from(Ticket::class, 'ticket')
+            ->leftJoin('ticket.supportGroup', 'supportGroup')
+            ->leftJoin('ticket.supportTeam', 'supportTeam');
+
+        $this->addPermissionFilter($permittedTickets, $user, $userRepository->getUserSupportGroupReferences($user), $userRepository->getUserSupportTeamReferences($user));
+
+        // No condition is added for users with access to all tickets
+        if (empty($permittedTickets->getDQLPart('where'))) {
+            return;
+        }
+
+        $qb->andWhere($qb->expr()->in('t.id', $permittedTickets->getDQL()));
+
+        foreach ($permittedTickets->getParameters() as $parameter) {
+            $qb->setParameter($parameter->getName(), $parameter->getValue(), $parameter->getType());
+        }
     }
 
     public function prepareBaseTicketQuery(User $user, array $supportGroupIds = [], array $supportTeamIds = [], array $params = [], bool $filterByStatus = true)
